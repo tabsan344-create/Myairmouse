@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.airmouse.app.hid.HidConnectionState
+import com.airmouse.app.hid.HidProfileMode
 import com.airmouse.app.hid.HidRegistrationState
 import com.airmouse.app.hid.HidSupportStatus
 import com.airmouse.app.ui.AirMouseUiState
@@ -46,6 +47,7 @@ fun BluetoothScreen(
     onEnableBluetooth: () -> Unit,
     onMakeDiscoverable: () -> Unit,
     onRegisterHid: () -> Unit,
+    onSelectProfileMode: (HidProfileMode) -> Unit,
     onConnectDevice: (String) -> Unit,
     onDisconnect: () -> Unit,
     onReconnectLast: () -> Unit,
@@ -116,13 +118,64 @@ fun BluetoothScreen(
                     StatusRow(
                         label = "HID App Registration",
                         value = when (bt.registrationState) {
-                            HidRegistrationState.REGISTERED -> "Registered (Mouse + Keyboard)"
+                            HidRegistrationState.REGISTERED ->
+                                if (bt.profileMode == HidProfileMode.MOUSE_ONLY) {
+                                    "Registered (Mouse-Only)"
+                                } else {
+                                    "Registered (Mouse + Keyboard)"
+                                }
                             HidRegistrationState.REGISTERING -> "Registering..."
                             HidRegistrationState.FAILED -> "Registration Failed"
                             HidRegistrationState.UNREGISTERED -> "Not Registered"
                         },
                         isHealthy = bt.registrationState == HidRegistrationState.REGISTERED
                     )
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "HID Profile Mode",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val isCombo = bt.profileMode == HidProfileMode.COMBO
+                            if (isCombo) {
+                                Button(
+                                    onClick = { onSelectProfileMode(HidProfileMode.COMBO) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Combo (Mouse+KB)", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onSelectProfileMode(HidProfileMode.MOUSE_ONLY) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Mouse-Only", maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onSelectProfileMode(HidProfileMode.COMBO) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Combo (Mouse+KB)", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { onSelectProfileMode(HidProfileMode.MOUSE_ONLY) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Mouse-Only", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                     HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
 
                     StatusRow(
@@ -359,11 +412,11 @@ fun BluetoothScreen(
                         )
                     }
                     Text(
-                        text = "1. Keep AirMouse open so the Bluetooth HID Mouse & Keyboard profile stays registered.\n" +
-                            "2. Tap \"Make Discoverable\" above.\n" +
-                            "3. On Windows 11: Open Settings → Bluetooth & devices → Add device → Bluetooth.\n" +
-                            "4. Select your phone and confirm the pairing PIN on both screens.\n" +
-                            "5. Important: Pairing alone bonds the devices — tap \"Connect\" next to your PC above if Windows does not immediately open the HID input link.",
+                        text = "1. If this phone was previously paired to your PC (e.g. for files or Phone Link), first Remove/Forget it on BOTH Windows 11 and Android Bluetooth settings.\n" +
+                            "2. Keep AirMouse open so HID App Registration says Registered.\n" +
+                            "3. Tap \"Make Discoverable\" above.\n" +
+                            "4. On Windows 11: Settings → Bluetooth & devices → Add device → Bluetooth, select your phone, and confirm the PIN.\n" +
+                            "5. If Windows closes the connection during handshake, switch HID Profile Mode above to \"Mouse-Only\", then Remove & re-pair once.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant
                     )

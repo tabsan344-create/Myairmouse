@@ -9,6 +9,7 @@ import com.airmouse.app.data.SettingsRepository
 import com.airmouse.app.hid.BluetoothHidController
 import com.airmouse.app.hid.BluetoothHidUiState
 import com.airmouse.app.hid.HidConnectionState
+import com.airmouse.app.hid.HidProfileMode
 import com.airmouse.app.hid.HidReportDescriptor
 import com.airmouse.app.hid.PresentationAction
 import com.airmouse.app.sensor.AirPointerEngine
@@ -96,6 +97,7 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onForegroundStop() {
+        airPointerEngine.setTouchHeld(false)
         hidController.releaseAllInputs()
         isDragLockedFlow.value = false
         airPointerEngine.stop()
@@ -112,6 +114,10 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
 
     fun registerHidApp() {
         hidController.registerHidApp()
+    }
+
+    fun setHidProfileMode(mode: HidProfileMode) {
+        hidController.setProfileMode(mode)
     }
 
     fun connectToAddress(address: String) {
@@ -135,6 +141,14 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
     fun setPaused(paused: Boolean) {
         haptics.click(uiState.value.settings.hapticFeedbackEnabled)
         airPointerEngine.setPaused(paused)
+    }
+
+    fun setGyroTouchGateRequired(required: Boolean) {
+        airPointerEngine.setTouchGateRequired(required)
+    }
+
+    fun setGyroTouchHeld(held: Boolean) {
+        airPointerEngine.setTouchHeld(held)
     }
 
     fun recenterPointer() {
@@ -181,6 +195,23 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
         if (wheelSteps != 0) {
             hidController.sendMouseMovement(0, 0, wheelSteps)
         }
+    }
+
+    fun sendTouchCursorDelta(dx: Int, dy: Int) {
+        if (dx != 0 || dy != 0) {
+            hidController.sendMouseMovement(dx, dy, 0)
+        }
+    }
+
+    fun sendZoomWheel(wheelSteps: Int) {
+        if (wheelSteps != 0) {
+            hidController.sendZoomSteps(wheelSteps)
+        }
+    }
+
+    fun togglePowerPointLaser() {
+        haptics.click(uiState.value.settings.hapticFeedbackEnabled)
+        hidController.togglePowerPointLaser()
     }
 
     fun sendPresentationAction(action: PresentationAction) {

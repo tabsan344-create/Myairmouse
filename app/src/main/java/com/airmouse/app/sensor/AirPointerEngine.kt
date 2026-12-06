@@ -28,12 +28,17 @@ data class AirPointerUiState(
     val hasRotationVector: Boolean = true,
     val isTrackingEnabled: Boolean = true,
     val isPaused: Boolean = false,
+    val isTouchGateRequired: Boolean = true,
+    val isTouchHeld: Boolean = false,
     val calibrationState: CalibrationState = CalibrationState.UNCALIBRATED,
     val calibrationProgress: Float = 0f,
     val lastDx: Int = 0,
     val lastDy: Int = 0,
     val sensorError: String? = null
-)
+) {
+    val isActivelySteering: Boolean
+        get() = isTrackingEnabled && !isPaused && (!isTouchGateRequired || isTouchHeld)
+}
 
 class AirPointerEngine(
     context: Context,
@@ -170,6 +175,37 @@ class AirPointerEngine(
         }
     }
 
+    fun setTouchGateRequired(required: Boolean) {
+        _state.update {
+            it.copy(
+                isTouchGateRequired = required,
+                isTouchHeld = if (required) it.isTouchHeld else false
+            )
+        }
+        if (required && !_state.value.isTouchHeld) {
+            clearPendingMotion()
+        }
+    }
+
+    fun setTouchHeld(held: Boolean) {
+        if (_state.value.isTouchHeld == held) return
+        _state.update { it.copy(isTouchHeld = held) }
+        if (held) {
+            processor.resetAccumulators()
+        } else {
+            clearPendingMotion()
+        }
+    }
+
+    private fun clearPendingMotion() {
+        processor.resetAccumulators()
+        synchronized(pendingLock) {
+            pendingDx = 0
+            pendingDy = 0
+            pendingWheel = 0
+        }
+    }
+
     fun recenter() {
         processor.recenter()
         synchronized(pendingLock) {
@@ -262,7 +298,7 @@ class AirPointerEngine(
                 }
 
                 val uiState = _state.value
-                if (!uiState.isTrackingEnabled || uiState.isPaused) {
+                if (!uiState.isActivelySteering) {
                     lastGyroTimestampNs = event.timestamp
                     return
                 }

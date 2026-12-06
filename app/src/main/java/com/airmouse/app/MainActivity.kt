@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -36,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.airmouse.app.hid.BluetoothPermissionHelper
 import com.airmouse.app.ui.AirMouseViewModel
 import com.airmouse.app.ui.screens.BluetoothScreen
+import com.airmouse.app.ui.screens.GyroPadScreen
 import com.airmouse.app.ui.screens.MainScreen
 import com.airmouse.app.ui.screens.PresentationScreen
 import com.airmouse.app.ui.screens.SettingsScreen
@@ -45,6 +47,7 @@ private enum class AirMouseTab(
     val label: String,
     val icon: ImageVector
 ) {
+    GYRO("Gyro", Icons.Rounded.TouchApp),
     MOUSE("Mouse", Icons.Rounded.Mouse),
     PRESENT("Present", Icons.Rounded.Slideshow),
     BLUETOOTH("Bluetooth", Icons.Rounded.Bluetooth),
@@ -135,7 +138,11 @@ private fun AirMouseRootScaffold(
     onMakeDiscoverable: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var activeTab by remember { mutableStateOf(AirMouseTab.MOUSE) }
+    var activeTab by remember { mutableStateOf(AirMouseTab.GYRO) }
+
+    LaunchedEffect(activeTab) {
+        viewModel.setGyroTouchGateRequired(activeTab == AirMouseTab.GYRO)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -153,7 +160,7 @@ private fun AirMouseRootScaffold(
                                 contentDescription = tab.label
                             )
                         },
-                        label = { Text(tab.label) }
+                        label = { Text(tab.label, maxLines = 1, softWrap = false) }
                     )
                 }
             }
@@ -165,6 +172,22 @@ private fun AirMouseRootScaffold(
                 .padding(innerPadding)
         ) {
             when (activeTab) {
+                AirMouseTab.GYRO -> GyroPadScreen(
+                    uiState = uiState,
+                    onOpenBluetooth = { activeTab = AirMouseTab.BLUETOOTH },
+                    onReconnect = { viewModel.reconnectLastDevice() },
+                    onTogglePause = viewModel::setPaused,
+                    onRecenter = viewModel::recenterPointer,
+                    onLeftClick = viewModel::sendQuickLeftClick,
+                    onRightPressChanged = viewModel::setRightButtonPressed,
+                    onTouchCursorDelta = viewModel::sendTouchCursorDelta,
+                    onScrollWheel = viewModel::sendScrollWheel,
+                    onZoomWheel = viewModel::sendZoomWheel,
+                    onPresentationAction = viewModel::sendPresentationAction,
+                    onToggleLaser = viewModel::togglePowerPointLaser,
+                    onGyroTouchEngaged = viewModel::setGyroTouchHeld
+                )
+
                 AirMouseTab.MOUSE -> MainScreen(
                     uiState = uiState,
                     onOpenBluetooth = { activeTab = AirMouseTab.BLUETOOTH },
@@ -195,6 +218,7 @@ private fun AirMouseRootScaffold(
                     onEnableBluetooth = onEnableBluetooth,
                     onMakeDiscoverable = onMakeDiscoverable,
                     onRegisterHid = viewModel::registerHidApp,
+                    onSelectProfileMode = viewModel::setHidProfileMode,
                     onConnectDevice = viewModel::connectToAddress,
                     onDisconnect = viewModel::disconnectHost,
                     onReconnectLast = viewModel::reconnectLastDevice,

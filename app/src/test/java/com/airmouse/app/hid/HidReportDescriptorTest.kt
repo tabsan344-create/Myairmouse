@@ -27,6 +27,20 @@ class HidReportDescriptorTest {
     }
 
     @Test
+    fun mouseOnlyDescriptor_containsMouseReportIdWithoutKeyboard() {
+        val desc = HidReportDescriptor.MOUSE_ONLY_DESCRIPTOR
+        assertTrue("Mouse-only descriptor must not be empty", desc.size > 30)
+        var foundMouseId = false
+        var foundKeyboardId = false
+        for (i in 0 until desc.size - 1) {
+            if (desc[i] == 0x85.toByte() && desc[i + 1] == 0x01.toByte()) foundMouseId = true
+            if (desc[i] == 0x85.toByte() && desc[i + 1] == 0x02.toByte()) foundKeyboardId = true
+        }
+        assertTrue("Missing Mouse Report ID 1", foundMouseId)
+        assertTrue("Mouse-only descriptor must not include Keyboard Report ID 2", !foundKeyboardId)
+    }
+
+    @Test
     fun buildMouseReport_clampsSignedMovementAndMasksButtons() {
         val report = HidReportDescriptor.buildMouseReport(
             buttonsMask = HidReportDescriptor.BUTTON_LEFT or HidReportDescriptor.BUTTON_RIGHT or 0xF0,

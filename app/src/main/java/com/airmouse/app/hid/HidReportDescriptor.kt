@@ -15,6 +15,7 @@ object HidReportDescriptor {
     const val MODIFIER_LEFT_ALT: Byte = 0x04
 
     const val KEY_B: Byte = 0x05
+    const val KEY_L: Byte = 0x0F
     const val KEY_W: Byte = 0x1A
     const val KEY_ESCAPE: Byte = 0x29
     const val KEY_PERIOD: Byte = 0x37
@@ -99,6 +100,41 @@ object HidReportDescriptor {
         0x29.toByte(), 0x65.toByte(),
         0x81.toByte(), 0x00.toByte(),
 
+        0xC0.toByte()
+    )
+
+    val MOUSE_ONLY_DESCRIPTOR: ByteArray = byteArrayOf(
+        // Single Collection: Standard Mouse (Report ID = 1)
+        0x05.toByte(), 0x01.toByte(),
+        0x09.toByte(), 0x02.toByte(),
+        0xA1.toByte(), 0x01.toByte(),
+        0x85.toByte(), 0x01.toByte(),
+        0x09.toByte(), 0x01.toByte(),
+        0xA1.toByte(), 0x00.toByte(),
+
+        0x05.toByte(), 0x09.toByte(),
+        0x19.toByte(), 0x01.toByte(),
+        0x29.toByte(), 0x03.toByte(),
+        0x15.toByte(), 0x00.toByte(),
+        0x25.toByte(), 0x01.toByte(),
+        0x95.toByte(), 0x03.toByte(),
+        0x75.toByte(), 0x01.toByte(),
+        0x81.toByte(), 0x02.toByte(),
+        0x95.toByte(), 0x01.toByte(),
+        0x75.toByte(), 0x05.toByte(),
+        0x81.toByte(), 0x03.toByte(),
+
+        0x05.toByte(), 0x01.toByte(),
+        0x09.toByte(), 0x30.toByte(),
+        0x09.toByte(), 0x31.toByte(),
+        0x09.toByte(), 0x38.toByte(),
+        0x15.toByte(), 0x81.toByte(),
+        0x25.toByte(), 0x7F.toByte(),
+        0x75.toByte(), 0x08.toByte(),
+        0x95.toByte(), 0x03.toByte(),
+        0x81.toByte(), 0x06.toByte(),
+
+        0xC0.toByte(),
         0xC0.toByte()
     )
 

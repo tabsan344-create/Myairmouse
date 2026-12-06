@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHidDevice
-import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -36,6 +35,7 @@ class BluetoothHidController(
         private const val TAG = "AirMouseHID"
         private const val PROXY_BIND_TIMEOUT_MS = 3500L
         private const val KEY_TAP_HOLD_MS = 45L
+        private const val MAX_AUTO_RECONNECT_ATTEMPTS = 2
     }
 
     private val appContext = context.applicationContext
@@ -53,7 +53,11 @@ class BluetoothHidController(
     private var autoReconnectEnabled = true
     private var proxyBindTimeoutJob: Job? = null
     private var reconnectJob: Job? = null
+    private var profileSwitchJob: Job? = null
+    private var zoomModifierReleaseJob: Job? = null
     private var userInitiatedDisconnect = false
+    private var isZoomCtrlHeld = false
+    private var autoReconnectAttempts = 0
 
     private val activeButtons = AtomicInteger(0)
 
@@ -144,7 +148,12 @@ class BluetoothHidController(
                     }
                     refreshPairedDevices()
                     if (pluggedDevice != null && autoReconnectEnabled && !userInitiatedDisconnect) {
-                        connectToDevice(pluggedDevice)
+                        delay(750L)
+                        if (_state.value.connectionState == HidConnectionState.DISCONNECTED &&
+                            _state.value.registrationState == HidRegistrationState.REGISTERED
+                        ) {
+                            connectToDevice(pluggedDevice)
+                        }
                     }
                 } else {
                     releaseButtonsLocally()
@@ -166,6 +175,7 @@ class BluetoothHidController(
                 when (state) {
                     BluetoothProfile.STATE_CONNECTED -> {
                         reconnectJob?.cancel()
+                        autoReconnectAttempts = 0
                         userInitiatedDisconnect = false
                         connectedHost = device
                         lastAttemptedHost = device
@@ -203,26 +213,38 @@ class BluetoothHidController(
                     }
 
                     BluetoothProfile.STATE_DISCONNECTED -> {
-                        val wasConnected = _state.value.connectionState == HidConnectionState.CONNECTED ||
-                            _state.value.connectionState == HidConnectionState.CONNECTING
+                        val prevState = _state.value.connectionState
+                        val wasFullyConnected = prevState == HidConnectionState.CONNECTED
+                        val wasConnecting = prevState == HidConnectionState.CONNECTING
                         releaseButtonsLocally()
                         connectedHost = null
+                        val hostName = safeDeviceName(device)
+                        val errorMsg = when {
+                            userInitiatedDisconnect -> null
+                            wasConnecting ->
+                                "Connection to $hostName closed during HID handshake. On Windows 11: Remove this phone in Windows Bluetooth settings, keep AirMouse open (Registered), tap Make Discoverable, and re-pair — or try Mouse-Only profile."
+                            wasFullyConnected ->
+                                "Connection to $hostName closed."
+                            else -> _state.value.lastErrorMessage
+                        }
                         _state.update {
                             it.copy(
                                 connectionState = HidConnectionState.DISCONNECTED,
                                 connectedDeviceName = null,
                                 connectedDeviceAddress = null,
                                 activeButtonsMask = 0,
-                                lastErrorMessage = if (wasConnected && !userInitiatedDisconnect) {
-                                    "Connection to ${safeDeviceName(device)} closed."
-                                } else {
-                                    it.lastErrorMessage
-                                }
+                                lastErrorMessage = errorMsg
                             )
                         }
                         refreshPairedDevices()
                         val target = device ?: lastAttemptedHost
-                        if (wasConnected && autoReconnectEnabled && !userInitiatedDisconnect && target != null) {
+                        if (wasFullyConnected &&
+                            autoReconnectEnabled &&
+                            !userInitiatedDisconnect &&
+                            target != null &&
+                            autoReconnectAttempts < MAX_AUTO_RECONNECT_ATTEMPTS
+                        ) {
+                            autoReconnectAttempts++
                             scheduleAutoReconnect(target)
                         }
                     }
@@ -424,6 +446,35 @@ class BluetoothHidController(
         }
     }
 
+    fun setProfileMode(mode: HidProfileMode) {
+        if (_state.value.profileMode == mode) return
+        _state.update { it.copy(profileMode = mode, lastErrorMessage = null) }
+        val hid = hidDevice ?: return
+        if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
+
+        profileSwitchJob?.cancel()
+        reconnectJob?.cancel()
+        userInitiatedDisconnect = true
+        releaseAllInputs()
+        connectedHost?.let { host -> runCatching { hid.disconnect(host) } }
+        connectedHost = null
+
+        profileSwitchJob = scope.launch {
+            runCatching { hid.unregisterApp() }
+            _state.update {
+                it.copy(
+                    registrationState = HidRegistrationState.UNREGISTERED,
+                    connectionState = HidConnectionState.DISCONNECTED,
+                    connectedDeviceName = null,
+                    connectedDeviceAddress = null
+                )
+            }
+            delay(350L)
+            userInitiatedDisconnect = false
+            registerHidApp()
+        }
+    }
+
     fun registerHidApp() {
         val hid = hidDevice ?: run {
             refreshCapabilitiesAndPermissions()
@@ -437,25 +488,29 @@ class BluetoothHidController(
 
         _state.update { it.copy(registrationState = HidRegistrationState.REGISTERING, lastErrorMessage = null) }
 
+        val mode = _state.value.profileMode
+        val subclass = if (mode == HidProfileMode.MOUSE_ONLY) {
+            BluetoothHidDevice.SUBCLASS1_MOUSE
+        } else {
+            BluetoothHidDevice.SUBCLASS1_COMBO
+        }
+        val descriptor = if (mode == HidProfileMode.MOUSE_ONLY) {
+            HidReportDescriptor.MOUSE_ONLY_DESCRIPTOR
+        } else {
+            HidReportDescriptor.DESCRIPTOR
+        }
+
         val sdp = BluetoothHidDeviceAppSdpSettings(
             "AirMouse",
-            "Bluetooth Air Mouse & Presenter",
+            if (mode == HidProfileMode.MOUSE_ONLY) "Wireless Air Mouse" else "Bluetooth Air Mouse & Presenter",
             "AirMouse",
-            BluetoothHidDevice.SUBCLASS1_COMBO,
-            HidReportDescriptor.DESCRIPTOR
-        )
-
-        val qosOut = BluetoothHidDeviceAppQosSettings(
-            BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,
-            800,
-            9,
-            0,
-            11250,
-            BluetoothHidDeviceAppQosSettings.MAX
+            subclass,
+            descriptor
         )
 
         val accepted = try {
-            hid.registerApp(sdp, null, qosOut, callbackExecutor, hidCallback)
+            // Use default QoS (null) for widest Windows 11 Bluetooth L2CAP compatibility
+            hid.registerApp(sdp, null, null, callbackExecutor, hidCallback)
         } catch (se: SecurityException) {
             _state.update {
                 it.copy(
@@ -632,6 +687,60 @@ class BluetoothHidController(
         sendRawMouseReport(activeButtons.get(), dx, dy, wheel)
     }
 
+    fun sendZoomSteps(wheelSteps: Int) {
+        if (wheelSteps == 0) return
+        val host = connectedHost ?: return
+        val hid = hidDevice ?: return
+        if (_state.value.connectionState != HidConnectionState.CONNECTED) return
+        if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
+
+        if (_state.value.profileMode == HidProfileMode.COMBO) {
+            if (!isZoomCtrlHeld) {
+                val ctrlPress = HidReportDescriptor.buildKeyboardReport(
+                    modifier = HidReportDescriptor.MODIFIER_LEFT_CTRL,
+                    keyCode = 0x00
+                )
+                val ctrlSent = runCatching {
+                    hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, ctrlPress)
+                }.getOrDefault(false)
+                if (ctrlSent) {
+                    isZoomCtrlHeld = true
+                    incrementReportsCount()
+                }
+            }
+            sendRawMouseReport(activeButtons.get(), 0, 0, wheelSteps)
+            zoomModifierReleaseJob?.cancel()
+            zoomModifierReleaseJob = scope.launch {
+                delay(240L)
+                releaseZoomCtrlModifier()
+            }
+        } else {
+            sendRawMouseReport(activeButtons.get(), 0, 0, wheelSteps)
+        }
+    }
+
+    private fun releaseZoomCtrlModifier() {
+        if (!isZoomCtrlHeld) return
+        isZoomCtrlHeld = false
+        val host = connectedHost ?: return
+        val hid = hidDevice ?: return
+        if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
+        val ok = runCatching {
+            hid.sendReport(
+                host,
+                HidReportDescriptor.REPORT_ID_KEYBOARD,
+                HidReportDescriptor.EMPTY_KEYBOARD_REPORT
+            )
+        }.getOrDefault(false)
+        if (ok) {
+            incrementReportsCount()
+        }
+    }
+
+    fun togglePowerPointLaser() {
+        sendKeyboardTap(HidReportDescriptor.MODIFIER_LEFT_CTRL, HidReportDescriptor.KEY_L)
+    }
+
     fun sendPresentationAction(action: PresentationAction) {
         val (modifier, keyCode) = when (action) {
             PresentationAction.NEXT_SLIDE ->
@@ -676,6 +785,8 @@ class BluetoothHidController(
     }
 
     fun releaseAllInputs() {
+        zoomModifierReleaseJob?.cancel()
+        isZoomCtrlHeld = false
         val hadButtons = activeButtons.getAndSet(0) != 0
         _state.update { it.copy(activeButtonsMask = 0) }
         val host = connectedHost ?: return
@@ -738,6 +849,7 @@ class BluetoothHidController(
 
     fun cleanup() {
         reconnectJob?.cancel()
+        profileSwitchJob?.cancel()
         proxyBindTimeoutJob?.cancel()
         releaseAllInputs()
         val hid = hidDevice

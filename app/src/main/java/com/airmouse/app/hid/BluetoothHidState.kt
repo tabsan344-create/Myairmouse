@@ -22,6 +22,11 @@ enum class HidConnectionState {
     DISCONNECTING
 }
 
+enum class HidProfileMode {
+    COMBO,
+    MOUSE_ONLY
+}
+
 enum class PresentationAction(val label: String) {
     NEXT_SLIDE("Next Slide"),
     PREVIOUS_SLIDE("Previous Slide"),
@@ -44,6 +49,7 @@ data class BluetoothHidUiState(
     val hasPermissions: Boolean = false,
     val hidSupportStatus: HidSupportStatus = HidSupportStatus.CHECKING,
     val registrationState: HidRegistrationState = HidRegistrationState.UNREGISTERED,
+    val profileMode: HidProfileMode = HidProfileMode.COMBO,
     val connectionState: HidConnectionState = HidConnectionState.DISCONNECTED,
     val isDiscoverable: Boolean = false,
     val connectedDeviceName: String? = null,
