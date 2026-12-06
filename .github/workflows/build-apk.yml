@@ -1,0 +1,54 @@
+name: Unzip & Build AirMouse APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract AirMouse-Android.zip into repo
+        run: |
+          if [ -f "AirMouse-Android.zip" ]; then
+            unzip -o AirMouse-Android.zip
+            rm -rf AirMouse-Android/.github
+            cp -a AirMouse-Android/. .
+            rm -rf AirMouse-Android AirMouse-Android.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git diff --cached --quiet || (git commit -m "Extract AirMouse Android project from ZIP" && git push)
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload AirMouse APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirMouse-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
