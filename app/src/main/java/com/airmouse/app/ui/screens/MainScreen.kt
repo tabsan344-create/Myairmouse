@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -44,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +81,7 @@ fun MainScreen(
     onRightPressChanged: (Boolean) -> Unit,
     onMiddlePressChanged: (Boolean) -> Unit,
     onScrollWheel: (Int) -> Unit,
+    onHorizontalScrollWheel: (Int) -> Unit,
     onSensitivityChanged: (Float) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -480,6 +485,14 @@ fun MainScreen(
                     .fillMaxHeight()
             )
         }
+
+        HorizontalScrollTouchPad(
+            scrollSensitivity = uiState.settings.scrollSensitivity,
+            onHorizontalScrollWheel = onHorizontalScrollWheel,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+        )
     }
 }
 
@@ -631,6 +644,97 @@ private fun ScrollTouchPad(
                 text = "▼",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizontalScrollTouchPad(
+    scrollSensitivity: Float,
+    onHorizontalScrollWheel: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val pxPerNotch = with(density) { 22.dp.toPx() } / scrollSensitivity.coerceIn(0.25f, 3.0f)
+    var scrollAccum by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var lastDirection by remember { mutableIntStateOf(0) }
+
+    Surface(
+        color = if (isDragging) colors.surfaceVariant else colors.surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = if (isDragging) 1.5.dp else 1.dp,
+            color = if (isDragging) colors.primary else colors.outline
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .pointerInput(pxPerNotch) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        isDragging = true
+                        scrollAccum = 0f
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        lastDirection = 0
+                        scrollAccum = 0f
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        lastDirection = 0
+                        scrollAccum = 0f
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        scrollAccum += dragAmount / pxPerNotch
+                        val hSteps = scrollAccum.toInt()
+                        if (hSteps != 0) {
+                            scrollAccum -= hSteps
+                            lastDirection = if (hSteps > 0) 1 else -1
+                            onHorizontalScrollWheel(hSteps.coerceIn(-8, 8))
+                        }
+                    }
+                )
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "◄",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isDragging && lastDirection < 0) colors.primary else colors.onSurfaceVariant
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = "Horizontal scroll area",
+                    tint = if (isDragging) colors.primary else colors.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "HORIZONTAL SCROLL",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDragging) colors.primary else colors.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "►",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isDragging && lastDirection > 0) colors.primary else colors.onSurfaceVariant
             )
         }
     }

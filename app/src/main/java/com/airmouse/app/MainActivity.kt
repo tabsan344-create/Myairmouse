@@ -201,6 +201,7 @@ private fun AirMouseRootScaffold(
                     onRightPressChanged = viewModel::setRightButtonPressed,
                     onMiddlePressChanged = viewModel::setMiddleButtonPressed,
                     onScrollWheel = viewModel::sendScrollWheel,
+                    onHorizontalScrollWheel = viewModel::sendHorizontalScrollWheel,
                     onSensitivityChanged = viewModel::updateUnifiedSensitivity
                 )
 

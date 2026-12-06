@@ -12,11 +12,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +27,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @SuppressLint("MissingPermission")
 class BluetoothHidController(
@@ -36,11 +40,16 @@ class BluetoothHidController(
         private const val PROXY_BIND_TIMEOUT_MS = 3500L
         private const val KEY_TAP_HOLD_MS = 45L
         private const val MAX_AUTO_RECONNECT_ATTEMPTS = 2
+        private const val MIN_MOUSE_REPORT_INTERVAL_MS = 12L
+        private const val UI_COUNTER_SYNC_INTERVAL_MS = 500L
     }
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val callbackExecutor = Executors.newSingleThreadExecutor()
+    private val hidReportExecutor = Executors.newSingleThreadExecutor()
+    private val hidReportDispatcher = hidReportExecutor.asCoroutineDispatcher()
+    private val hidScope = CoroutineScope(SupervisorJob() + hidReportDispatcher)
 
     private val bluetoothManager: BluetoothManager? =
         appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -60,6 +69,17 @@ class BluetoothHidController(
     private var autoReconnectAttempts = 0
 
     private val activeButtons = AtomicInteger(0)
+    private val totalReportsSent = AtomicLong(0L)
+    @Volatile
+    private var lastUiCounterSyncMs = 0L
+
+    private val motionLock = Any()
+    private var pendingDx = 0
+    private var pendingDy = 0
+    private var pendingWheel = 0
+    private var pendingHWheel = 0
+    private val motionFlushScheduled = AtomicBoolean(false)
+    private var lastMouseReportSentMs = 0L
 
     private val _state = MutableStateFlow(BluetoothHidUiState())
     val state: StateFlow<BluetoothHidUiState> = _state.asStateFlow()
@@ -660,7 +680,24 @@ class BluetoothHidController(
             if (pressed) current or buttonBit else current and buttonBit.inv()
         }
         _state.update { it.copy(activeButtonsMask = newMask) }
-        sendRawMouseReport(newMask, 0, 0, 0)
+        hidScope.launch {
+            val dx: Int
+            val dy: Int
+            val wheel: Int
+            val hWheel: Int
+            synchronized(motionLock) {
+                dx = pendingDx.coerceIn(-127, 127)
+                dy = pendingDy.coerceIn(-127, 127)
+                wheel = pendingWheel.coerceIn(-127, 127)
+                hWheel = pendingHWheel.coerceIn(-127, 127)
+                pendingDx -= dx
+                pendingDy -= dy
+                pendingWheel -= wheel
+                pendingHWheel -= hWheel
+            }
+            sendRawMouseReportOnHidThread(newMask, dx, dy, wheel, hWheel)
+            lastMouseReportSentMs = SystemClock.elapsedRealtime()
+        }
     }
 
     fun toggleButtonLock(buttonBit: Int): Boolean {
@@ -670,7 +707,10 @@ class BluetoothHidController(
             if (nowPressed) current or buttonBit else current and buttonBit.inv()
         }
         _state.update { it.copy(activeButtonsMask = newMask) }
-        sendRawMouseReport(newMask, 0, 0, 0)
+        hidScope.launch {
+            sendRawMouseReportOnHidThread(newMask, 0, 0, 0, 0)
+            lastMouseReportSentMs = SystemClock.elapsedRealtime()
+        }
         return nowPressed
     }
 
@@ -684,42 +724,107 @@ class BluetoothHidController(
 
     fun sendMouseMovement(dx: Int, dy: Int, wheel: Int = 0, hWheel: Int = 0) {
         if (dx == 0 && dy == 0 && wheel == 0 && hWheel == 0) return
-        sendRawMouseReport(activeButtons.get(), dx, dy, wheel, hWheel)
+        if (_state.value.connectionState != HidConnectionState.CONNECTED) return
+        synchronized(motionLock) {
+            pendingDx += dx
+            pendingDy += dy
+            pendingWheel += wheel
+            pendingHWheel += hWheel
+        }
+        ensureMotionFlushScheduled()
+    }
+
+    private fun ensureMotionFlushScheduled() {
+        if (!motionFlushScheduled.compareAndSet(false, true)) return
+        hidScope.launch {
+            try {
+                while (true) {
+                    val now = SystemClock.elapsedRealtime()
+                    val elapsed = now - lastMouseReportSentMs
+                    if (elapsed < MIN_MOUSE_REPORT_INTERVAL_MS) {
+                        delay(MIN_MOUSE_REPORT_INTERVAL_MS - elapsed)
+                    }
+                    val sendDx: Int
+                    val sendDy: Int
+                    val sendWheel: Int
+                    val sendHWheel: Int
+                    synchronized(motionLock) {
+                        sendDx = pendingDx.coerceIn(-127, 127)
+                        sendDy = pendingDy.coerceIn(-127, 127)
+                        val maxWheelStep = if (kotlin.math.abs(pendingWheel) > 6) 3 else 2
+                        val maxHWheelStep = if (kotlin.math.abs(pendingHWheel) > 6) 3 else 2
+                        sendWheel = pendingWheel.coerceIn(-maxWheelStep, maxWheelStep)
+                        sendHWheel = pendingHWheel.coerceIn(-maxHWheelStep, maxHWheelStep)
+                        pendingDx -= sendDx
+                        pendingDy -= sendDy
+                        pendingWheel -= sendWheel
+                        pendingHWheel -= sendHWheel
+                    }
+                    if (sendDx == 0 && sendDy == 0 && sendWheel == 0 && sendHWheel == 0) {
+                        break
+                    }
+                    sendRawMouseReportOnHidThread(
+                        buttonsMask = activeButtons.get(),
+                        dx = sendDx,
+                        dy = sendDy,
+                        wheel = sendWheel,
+                        hWheel = sendHWheel
+                    )
+                    lastMouseReportSentMs = SystemClock.elapsedRealtime()
+                    val hasMore = synchronized(motionLock) {
+                        pendingDx != 0 || pendingDy != 0 || pendingWheel != 0 || pendingHWheel != 0
+                    }
+                    if (!hasMore) {
+                        break
+                    }
+                }
+            } finally {
+                motionFlushScheduled.set(false)
+                val hasMore = synchronized(motionLock) {
+                    pendingDx != 0 || pendingDy != 0 || pendingWheel != 0 || pendingHWheel != 0
+                }
+                if (hasMore && _state.value.connectionState == HidConnectionState.CONNECTED) {
+                    ensureMotionFlushScheduled()
+                }
+            }
+        }
     }
 
     fun sendZoomSteps(wheelSteps: Int) {
         if (wheelSteps == 0) return
-        val host = connectedHost ?: return
-        val hid = hidDevice ?: return
         if (_state.value.connectionState != HidConnectionState.CONNECTED) return
         if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
 
-        if (_state.value.profileMode == HidProfileMode.COMBO) {
-            if (!isZoomCtrlHeld) {
-                val ctrlPress = HidReportDescriptor.buildKeyboardReport(
-                    modifier = HidReportDescriptor.MODIFIER_LEFT_CTRL,
-                    keyCode = 0x00
-                )
-                val ctrlSent = runCatching {
-                    hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, ctrlPress)
-                }.getOrDefault(false)
-                if (ctrlSent) {
-                    isZoomCtrlHeld = true
-                    incrementReportsCount()
+        hidScope.launch {
+            val host = connectedHost ?: return@launch
+            val hid = hidDevice ?: return@launch
+            if (_state.value.profileMode == HidProfileMode.COMBO) {
+                if (!isZoomCtrlHeld) {
+                    val ctrlPress = HidReportDescriptor.buildKeyboardReport(
+                        modifier = HidReportDescriptor.MODIFIER_LEFT_CTRL,
+                        keyCode = 0x00
+                    )
+                    val ctrlSent = runCatching {
+                        hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, ctrlPress)
+                    }.getOrDefault(false)
+                    if (ctrlSent) {
+                        isZoomCtrlHeld = true
+                        incrementReportsCount()
+                    }
                 }
+                sendRawMouseReportOnHidThread(activeButtons.get(), 0, 0, wheelSteps, 0)
+                zoomModifierReleaseJob?.cancel()
+                zoomModifierReleaseJob = hidScope.launch {
+                    delay(240L)
+                    releaseZoomCtrlModifierOnHidThread()
+                }
+            } else {
+                sendRawMouseReportOnHidThread(activeButtons.get(), 0, 0, wheelSteps, 0)
             }
-            sendRawMouseReport(activeButtons.get(), 0, 0, wheelSteps)
-            zoomModifierReleaseJob?.cancel()
-            zoomModifierReleaseJob = scope.launch {
-                delay(240L)
-                releaseZoomCtrlModifier()
-            }
-        } else {
-            sendRawMouseReport(activeButtons.get(), 0, 0, wheelSteps)
         }
     }
 
-    private fun releaseZoomCtrlModifier() {
+    private fun releaseZoomCtrlModifierOnHidThread() {
         if (!isZoomCtrlHeld) return
         isZoomCtrlHeld = false
         val host = connectedHost ?: return
@@ -760,11 +865,11 @@ class BluetoothHidController(
     }
 
     fun sendKeyboardTap(modifier: Byte, keyCode: Byte) {
-        val host = connectedHost ?: return
-        val hid = hidDevice ?: return
         if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
 
-        scope.launch {
+        hidScope.launch {
+            val host = connectedHost ?: return@launch
+            val hid = hidDevice ?: return@launch
             val pressReport = HidReportDescriptor.buildKeyboardReport(modifier, keyCode)
             val sentPress = runCatching {
                 hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, pressReport)
@@ -787,27 +892,47 @@ class BluetoothHidController(
     fun releaseAllInputs() {
         zoomModifierReleaseJob?.cancel()
         isZoomCtrlHeld = false
+        synchronized(motionLock) {
+            pendingDx = 0
+            pendingDy = 0
+            pendingWheel = 0
+            pendingHWheel = 0
+        }
         val hadButtons = activeButtons.getAndSet(0) != 0
         _state.update { it.copy(activeButtonsMask = 0) }
         val host = connectedHost ?: return
         val hid = hidDevice ?: return
         if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
-        if (hadButtons) {
-            runCatching {
-                hid.sendReport(host, HidReportDescriptor.REPORT_ID_MOUSE, HidReportDescriptor.EMPTY_MOUSE_REPORT)
+        hidScope.launch {
+            if (hadButtons) {
+                runCatching {
+                    hid.sendReport(host, HidReportDescriptor.REPORT_ID_MOUSE, HidReportDescriptor.EMPTY_MOUSE_REPORT)
+                }
             }
-        }
-        runCatching {
-            hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, HidReportDescriptor.EMPTY_KEYBOARD_REPORT)
+            runCatching {
+                hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, HidReportDescriptor.EMPTY_KEYBOARD_REPORT)
+            }
         }
     }
 
     private fun releaseButtonsLocally() {
+        synchronized(motionLock) {
+            pendingDx = 0
+            pendingDy = 0
+            pendingWheel = 0
+            pendingHWheel = 0
+        }
         activeButtons.set(0)
         _state.update { it.copy(activeButtonsMask = 0) }
     }
 
     private fun sendRawMouseReport(buttonsMask: Int, dx: Int, dy: Int, wheel: Int, hWheel: Int = 0) {
+        hidScope.launch {
+            sendRawMouseReportOnHidThread(buttonsMask, dx, dy, wheel, hWheel)
+        }
+    }
+
+    private fun sendRawMouseReportOnHidThread(buttonsMask: Int, dx: Int, dy: Int, wheel: Int, hWheel: Int = 0) {
         val host = connectedHost ?: return
         val hid = hidDevice ?: return
         if (_state.value.connectionState != HidConnectionState.CONNECTED) return
@@ -824,7 +949,12 @@ class BluetoothHidController(
     }
 
     private fun incrementReportsCount() {
-        _state.update { it.copy(reportsSentCount = it.reportsSentCount + 1L) }
+        val count = totalReportsSent.incrementAndGet()
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastUiCounterSyncMs >= UI_COUNTER_SYNC_INTERVAL_MS) {
+            lastUiCounterSyncMs = now
+            _state.update { it.copy(reportsSentCount = count) }
+        }
     }
 
     private fun safeDeviceName(device: BluetoothDevice?): String {
@@ -851,11 +981,23 @@ class BluetoothHidController(
         reconnectJob?.cancel()
         profileSwitchJob?.cancel()
         proxyBindTimeoutJob?.cancel()
-        releaseAllInputs()
+        zoomModifierReleaseJob?.cancel()
+        isZoomCtrlHeld = false
+        synchronized(motionLock) {
+            pendingDx = 0
+            pendingDy = 0
+            pendingWheel = 0
+            pendingHWheel = 0
+        }
+        activeButtons.set(0)
         val hid = hidDevice
         if (hid != null && BluetoothPermissionHelper.hasAllPermissions(appContext)) {
             runCatching {
-                connectedHost?.let { hid.disconnect(it) }
+                connectedHost?.let { host ->
+                    hid.sendReport(host, HidReportDescriptor.REPORT_ID_MOUSE, HidReportDescriptor.EMPTY_MOUSE_REPORT)
+                    hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, HidReportDescriptor.EMPTY_KEYBOARD_REPORT)
+                    hid.disconnect(host)
+                }
                 hid.unregisterApp()
             }
             bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, hid)
@@ -866,6 +1008,8 @@ class BluetoothHidController(
             runCatching { appContext.unregisterReceiver(bluetoothReceiver) }
             isReceiverRegistered = false
         }
+        hidScope.cancel()
+        hidReportExecutor.shutdownNow()
         callbackExecutor.shutdownNow()
         scope.cancel()
     }

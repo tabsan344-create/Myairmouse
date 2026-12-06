@@ -249,9 +249,6 @@ class AirPointerEngine(
                 }
                 if (dx != 0 || dy != 0 || wheel != 0) {
                     onCursorDelta(dx, dy, wheel)
-                    _state.update { it.copy(lastDx = dx, lastDy = dy) }
-                } else if (_state.value.lastDx != 0 || _state.value.lastDy != 0) {
-                    _state.update { it.copy(lastDx = 0, lastDy = 0) }
                 }
             }
         }
