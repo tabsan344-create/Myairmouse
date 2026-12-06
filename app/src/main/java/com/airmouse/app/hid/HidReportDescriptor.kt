@@ -25,7 +25,7 @@ object HidReportDescriptor {
     const val KEY_RIGHT_ARROW: Byte = 0x4F
     const val KEY_LEFT_ARROW: Byte = 0x50
 
-    val EMPTY_MOUSE_REPORT: ByteArray = byteArrayOf(0x00, 0x00, 0x00, 0x00)
+    val EMPTY_MOUSE_REPORT: ByteArray = byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x00)
     val EMPTY_KEYBOARD_REPORT: ByteArray = ByteArray(8)
 
     val DESCRIPTOR: ByteArray = byteArrayOf(
@@ -57,6 +57,15 @@ object HidReportDescriptor {
         0x25.toByte(), 0x7F.toByte(),
         0x75.toByte(), 0x08.toByte(),
         0x95.toByte(), 0x03.toByte(),
+        0x81.toByte(), 0x06.toByte(),
+
+        // Horizontal scroll wheel: Usage Page (Consumer 0x0C), Usage (AC Pan 0x0238)
+        0x05.toByte(), 0x0C.toByte(),
+        0x0A.toByte(), 0x38.toByte(), 0x02.toByte(),
+        0x15.toByte(), 0x81.toByte(),
+        0x25.toByte(), 0x7F.toByte(),
+        0x75.toByte(), 0x08.toByte(),
+        0x95.toByte(), 0x01.toByte(),
         0x81.toByte(), 0x06.toByte(),
 
         0xC0.toByte(),
@@ -134,6 +143,15 @@ object HidReportDescriptor {
         0x95.toByte(), 0x03.toByte(),
         0x81.toByte(), 0x06.toByte(),
 
+        // Horizontal scroll wheel: Usage Page (Consumer 0x0C), Usage (AC Pan 0x0238)
+        0x05.toByte(), 0x0C.toByte(),
+        0x0A.toByte(), 0x38.toByte(), 0x02.toByte(),
+        0x15.toByte(), 0x81.toByte(),
+        0x25.toByte(), 0x7F.toByte(),
+        0x75.toByte(), 0x08.toByte(),
+        0x95.toByte(), 0x01.toByte(),
+        0x81.toByte(), 0x06.toByte(),
+
         0xC0.toByte(),
         0xC0.toByte()
     )
@@ -142,13 +160,15 @@ object HidReportDescriptor {
         buttonsMask: Int,
         dx: Int,
         dy: Int,
-        wheel: Int
+        wheel: Int,
+        hWheel: Int = 0
     ): ByteArray {
         val clampedButtons = (buttonsMask and 0x07).toByte()
         val clampedDx = dx.coerceIn(-127, 127).toByte()
         val clampedDy = dy.coerceIn(-127, 127).toByte()
         val clampedWheel = wheel.coerceIn(-127, 127).toByte()
-        return byteArrayOf(clampedButtons, clampedDx, clampedDy, clampedWheel)
+        val clampedHWheel = hWheel.coerceIn(-127, 127).toByte()
+        return byteArrayOf(clampedButtons, clampedDx, clampedDy, clampedWheel, clampedHWheel)
     }
 
     fun buildKeyboardReport(

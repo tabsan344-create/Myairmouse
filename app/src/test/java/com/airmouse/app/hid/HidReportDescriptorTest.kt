@@ -46,13 +46,15 @@ class HidReportDescriptorTest {
             buttonsMask = HidReportDescriptor.BUTTON_LEFT or HidReportDescriptor.BUTTON_RIGHT or 0xF0,
             dx = 200,
             dy = -200,
-            wheel = -130
+            wheel = -130,
+            hWheel = 150
         )
-        assertEquals(4, report.size)
+        assertEquals(5, report.size)
         assertEquals(0x03.toByte(), report[0])
         assertEquals(127.toByte(), report[1])
         assertEquals((-127).toByte(), report[2])
         assertEquals((-127).toByte(), report[3])
+        assertEquals(127.toByte(), report[4])
     }
 
     @Test

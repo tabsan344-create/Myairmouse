@@ -193,7 +193,13 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
 
     fun sendScrollWheel(wheelSteps: Int) {
         if (wheelSteps != 0) {
-            hidController.sendMouseMovement(0, 0, wheelSteps)
+            hidController.sendMouseMovement(0, 0, wheelSteps, 0)
+        }
+    }
+
+    fun sendHorizontalScrollWheel(hWheelSteps: Int) {
+        if (hWheelSteps != 0) {
+            hidController.sendMouseMovement(0, 0, 0, hWheelSteps)
         }
     }
 

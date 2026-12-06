@@ -182,8 +182,8 @@ private fun AirMouseRootScaffold(
                     onRightPressChanged = viewModel::setRightButtonPressed,
                     onTouchCursorDelta = viewModel::sendTouchCursorDelta,
                     onScrollWheel = viewModel::sendScrollWheel,
+                    onHorizontalScrollWheel = viewModel::sendHorizontalScrollWheel,
                     onZoomWheel = viewModel::sendZoomWheel,
-                    onPresentationAction = viewModel::sendPresentationAction,
                     onToggleLaser = viewModel::togglePowerPointLaser,
                     onGyroTouchEngaged = viewModel::setGyroTouchHeld
                 )

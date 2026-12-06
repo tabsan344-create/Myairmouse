@@ -682,9 +682,9 @@ class BluetoothHidController(
         }
     }
 
-    fun sendMouseMovement(dx: Int, dy: Int, wheel: Int = 0) {
-        if (dx == 0 && dy == 0 && wheel == 0) return
-        sendRawMouseReport(activeButtons.get(), dx, dy, wheel)
+    fun sendMouseMovement(dx: Int, dy: Int, wheel: Int = 0, hWheel: Int = 0) {
+        if (dx == 0 && dy == 0 && wheel == 0 && hWheel == 0) return
+        sendRawMouseReport(activeButtons.get(), dx, dy, wheel, hWheel)
     }
 
     fun sendZoomSteps(wheelSteps: Int) {
@@ -807,13 +807,13 @@ class BluetoothHidController(
         _state.update { it.copy(activeButtonsMask = 0) }
     }
 
-    private fun sendRawMouseReport(buttonsMask: Int, dx: Int, dy: Int, wheel: Int) {
+    private fun sendRawMouseReport(buttonsMask: Int, dx: Int, dy: Int, wheel: Int, hWheel: Int = 0) {
         val host = connectedHost ?: return
         val hid = hidDevice ?: return
         if (_state.value.connectionState != HidConnectionState.CONNECTED) return
         if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
 
-        val report = HidReportDescriptor.buildMouseReport(buttonsMask, dx, dy, wheel)
+        val report = HidReportDescriptor.buildMouseReport(buttonsMask, dx, dy, wheel, hWheel)
         val ok = runCatching {
             hid.sendReport(host, HidReportDescriptor.REPORT_ID_MOUSE, report)
         }.getOrDefault(false)

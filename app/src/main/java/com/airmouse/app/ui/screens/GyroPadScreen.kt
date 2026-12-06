@@ -59,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.airmouse.app.hid.HidConnectionState
-import com.airmouse.app.hid.PresentationAction
 import com.airmouse.app.ui.AirMouseUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -84,8 +83,8 @@ fun GyroPadScreen(
     onRightPressChanged: (Boolean) -> Unit,
     onTouchCursorDelta: (Int, Int) -> Unit,
     onScrollWheel: (Int) -> Unit,
+    onHorizontalScrollWheel: (Int) -> Unit,
     onZoomWheel: (Int) -> Unit,
-    onPresentationAction: (PresentationAction) -> Unit,
     onToggleLaser: () -> Unit,
     onGyroTouchEngaged: (Boolean) -> Unit
 ) {
@@ -284,17 +283,25 @@ fun GyroPadScreen(
                         var lastPos = downPos
                         var maxDist = 0f
                         var hadMultiTouch = false
+                        var steeringStarted = false
+                        var swipeDetectedInCursorMode = false
+                        var cursorSwipeStepsSent = 0
+                        var lockedScrollAxis: Char? = null
                         var prevPinchDist = -1f
                         var pinchAccum = 0f
                         var touchAccumX = 0f
                         var touchAccumY = 0f
+                        var scrollAccumX = 0f
                         var scrollAccumY = 0f
 
                         engageGyroJob?.cancel()
                         if (gestureMode == GyroPadGestureMode.CURSOR) {
                             engageGyroJob = coroutineScope.launch {
-                                delay(90L)
-                                onGyroTouchEngaged(true)
+                                delay(145L)
+                                if (!swipeDetectedInCursorMode) {
+                                    steeringStarted = true
+                                    onGyroTouchEngaged(true)
+                                }
                             }
                         } else {
                             onGyroTouchEngaged(false)
@@ -335,7 +342,9 @@ fun GyroPadScreen(
 
                                 val change = pressed[0]
                                 val curPos = change.position
-                                val distFromDown = hypot(curPos.x - downPos.x, curPos.y - downPos.y)
+                                val totalDx = curPos.x - downPos.x
+                                val totalDy = curPos.y - downPos.y
+                                val distFromDown = hypot(totalDx, totalDy)
                                 if (distFromDown > maxDist) maxDist = distFromDown
 
                                 val stepDx = curPos.x - lastPos.x
@@ -344,25 +353,82 @@ fun GyroPadScreen(
                                 val elapsed = System.currentTimeMillis() - downTime
 
                                 if (gestureMode == GyroPadGestureMode.SWIPE) {
+                                    if (lockedScrollAxis == null && distFromDown >= 14f) {
+                                        lockedScrollAxis = if (abs(totalDx) > abs(totalDy) * 1.1f) 'H' else 'V'
+                                    }
                                     val pxPerNotch = 24f / scrollSens
-                                    scrollAccumY += stepDy / pxPerNotch
-                                    val steps = scrollAccumY.toInt()
-                                    if (steps != 0) {
-                                        scrollAccumY -= steps
-                                        onScrollWheel(-steps.coerceIn(-10, 10))
+                                    when (lockedScrollAxis) {
+                                        'H' -> {
+                                            scrollAccumX += stepDx / pxPerNotch
+                                            val hSteps = scrollAccumX.toInt()
+                                            if (hSteps != 0) {
+                                                scrollAccumX -= hSteps
+                                                onHorizontalScrollWheel(hSteps.coerceIn(-10, 10))
+                                            }
+                                        }
+                                        'V' -> {
+                                            scrollAccumY += stepDy / pxPerNotch
+                                            val vSteps = scrollAccumY.toInt()
+                                            if (vSteps != 0) {
+                                                scrollAccumY -= vSteps
+                                                onScrollWheel(-vSteps.coerceIn(-10, 10))
+                                            }
+                                        }
                                     }
                                     touchOrbPos = curPos
-                                } else if (elapsed >= 115L || (distFromDown < 36f && elapsed >= 65L)) {
-                                    touchAccumX += stepDx * cursorSens * 0.72f
-                                    touchAccumY += stepDy * cursorSens * 0.72f
-                                    val sendDx = touchAccumX.toInt()
-                                    val sendDy = touchAccumY.toInt()
-                                    if (sendDx != 0 || sendDy != 0) {
-                                        touchAccumX -= sendDx
-                                        touchAccumY -= sendDy
-                                        onTouchCursorDelta(sendDx, sendDy)
+                                } else {
+                                    // Fast initial stroke (< 145ms) locks into smooth scroll swipe and prevents gyro/cursor jerk
+                                    if (!steeringStarted && !swipeDetectedInCursorMode && elapsed < 145L && distFromDown >= 36f) {
+                                        swipeDetectedInCursorMode = true
+                                        engageGyroJob?.cancel()
+                                        onGyroTouchEngaged(false)
+                                        lockedScrollAxis = if (abs(totalDx) > abs(totalDy) * 1.1f) 'H' else 'V'
+                                        val pxPerNotch = 28f / scrollSens
+                                        if (lockedScrollAxis == 'H') {
+                                            scrollAccumX += (totalDx - stepDx) / pxPerNotch
+                                        } else {
+                                            scrollAccumY += (totalDy - stepDy) / pxPerNotch
+                                        }
                                     }
-                                    touchOrbPos = curPos
+
+                                    if (swipeDetectedInCursorMode) {
+                                        val pxPerNotch = 28f / scrollSens
+                                        when (lockedScrollAxis) {
+                                            'H' -> {
+                                                scrollAccumX += stepDx / pxPerNotch
+                                                val hSteps = scrollAccumX.toInt()
+                                                if (hSteps != 0) {
+                                                    scrollAccumX -= hSteps
+                                                    onHorizontalScrollWheel(hSteps.coerceIn(-10, 10))
+                                                    cursorSwipeStepsSent += abs(hSteps)
+                                                }
+                                            }
+                                            'V' -> {
+                                                scrollAccumY += stepDy / pxPerNotch
+                                                val vSteps = scrollAccumY.toInt()
+                                                if (vSteps != 0) {
+                                                    scrollAccumY -= vSteps
+                                                    onScrollWheel(-vSteps.coerceIn(-10, 10))
+                                                    cursorSwipeStepsSent += abs(vSteps)
+                                                }
+                                            }
+                                        }
+                                        swipeLineStart = downPos
+                                        swipeLineEnd = curPos
+                                        touchOrbPos = curPos
+                                    } else if (steeringStarted || elapsed >= 145L) {
+                                        steeringStarted = true
+                                        touchAccumX += stepDx * cursorSens * 0.72f
+                                        touchAccumY += stepDy * cursorSens * 0.72f
+                                        val sendDx = touchAccumX.toInt()
+                                        val sendDy = touchAccumY.toInt()
+                                        if (sendDx != 0 || sendDy != 0) {
+                                            touchAccumX -= sendDx
+                                            touchAccumY -= sendDy
+                                            onTouchCursorDelta(sendDx, sendDy)
+                                        }
+                                        touchOrbPos = curPos
+                                    }
                                 }
                                 change.consume()
                             }
@@ -379,7 +445,6 @@ fun GyroPadScreen(
                             val elapsed = now - downTime
                             val dx = lastPos.x - downPos.x
                             val dy = lastPos.y - downPos.y
-                            val totalDist = hypot(dx, dy)
 
                             // Double click anywhere -> Left Click (single click does NOT trigger Left Click)
                             if (maxDist < 28f && elapsed < 340L) {
@@ -401,29 +466,21 @@ fun GyroPadScreen(
                                 }
                             } else {
                                 lastTapTime = 0L
-                                val isFlick = (gestureMode == GyroPadGestureMode.CURSOR && elapsed < 380L && totalDist >= 85f) ||
-                                    (gestureMode == GyroPadGestureMode.SWIPE && elapsed < 380L && abs(dx) >= 85f && abs(dx) > abs(dy))
-
-                                if (isFlick) {
+                                if (swipeDetectedInCursorMode) {
                                     swipeLineStart = downPos
                                     swipeLineEnd = lastPos
-                                    if (abs(dx) > abs(dy)) {
-                                        if (dx < 0f) {
-                                            onPresentationAction(PresentationAction.NEXT_SLIDE)
-                                            statusFeedback = "SWIPE LEFT · NEXT SLIDE"
-                                        } else {
-                                            onPresentationAction(PresentationAction.PREVIOUS_SLIDE)
-                                            statusFeedback = "SWIPE RIGHT · PREV SLIDE"
+                                    if (lockedScrollAxis == 'H') {
+                                        if (cursorSwipeStepsSent == 0 && abs(dx) >= 36f) {
+                                            val hSteps = (abs(dx) / 55f).roundToInt().coerceIn(1, 6)
+                                            onHorizontalScrollWheel(if (dx > 0f) hSteps else -hSteps)
                                         }
+                                        statusFeedback = if (dx >= 0f) "SCROLL RIGHT" else "SCROLL LEFT"
                                     } else {
-                                        val steps = (abs(dy) / 55f).roundToInt().coerceIn(1, 8)
-                                        if (dy < 0f) {
-                                            onScrollWheel(steps)
-                                            statusFeedback = "SWIPE UP · SCROLL"
-                                        } else {
-                                            onScrollWheel(-steps)
-                                            statusFeedback = "SWIPE DOWN · SCROLL"
+                                        if (cursorSwipeStepsSent == 0 && abs(dy) >= 36f) {
+                                            val vSteps = (abs(dy) / 55f).roundToInt().coerceIn(1, 6)
+                                            onScrollWheel(if (dy < 0f) vSteps else -vSteps)
                                         }
+                                        statusFeedback = if (dy < 0f) "SCROLL UP" else "SCROLL DOWN"
                                     }
                                     feedbackSeq++
                                 }
