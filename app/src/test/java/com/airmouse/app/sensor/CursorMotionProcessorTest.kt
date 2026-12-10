@@ -83,4 +83,62 @@ class CursorMotionProcessorTest {
         assertTrue(delta.dx in -127..127)
         assertTrue(delta.dy in -127..127)
     }
+
+    @Test
+    fun flatOrientation_horizontalSweepUsesZAxis() {
+        val processor = CursorMotionProcessor()
+        processor.updateOrientation(Quaternion.IDENTITY)
+        val settings = AirMouseSettings(
+            horizontalSensitivity = 1.0f,
+            verticalSensitivity = 1.0f,
+            cursorAcceleration = 0f,
+            deadZoneRadPerSec = 0f,
+            motionSmoothing = 0f,
+            holdingOrientation = HoldingOrientation.PORTRAIT
+        )
+
+        val delta = processor.processGyroSample(
+            rawWx = 0f,
+            rawWy = 0f,
+            rawWz = 1.2f,
+            dtSeconds = 0.016f,
+            settings = settings,
+            displayRotationDegrees = 0
+        )
+        assertTrue("Expected negative dx when sweeping left flat, got ${delta.dx}", delta.dx < 0)
+        assertEquals(0, delta.dy)
+    }
+
+    @Test
+    fun tiltedOrientation_horizontalSweepCombinesYAndZ() {
+        val processor = CursorMotionProcessor()
+        // Phone pitched 45 deg up around +X: q = (cos(22.5°), sin(22.5°), 0, 0)
+        val halfAngle = (Math.PI / 8.0).toFloat()
+        val q45 = Quaternion(
+            w = kotlin.math.cos(halfAngle),
+            x = kotlin.math.sin(halfAngle),
+            y = 0f,
+            z = 0f
+        )
+        processor.updateOrientation(q45)
+        val settings = AirMouseSettings(
+            horizontalSensitivity = 1.0f,
+            verticalSensitivity = 1.0f,
+            cursorAcceleration = 0f,
+            deadZoneRadPerSec = 0f,
+            motionSmoothing = 0f,
+            holdingOrientation = HoldingOrientation.PORTRAIT
+        )
+
+        val delta = processor.processGyroSample(
+            rawWx = 0f,
+            rawWy = 0.85f,
+            rawWz = 0.85f,
+            dtSeconds = 0.016f,
+            settings = settings,
+            displayRotationDegrees = 0
+        )
+        assertTrue("Expected strong negative dx when tilted 45 deg, got ${delta.dx}", delta.dx <= -9)
+        assertEquals(0, delta.dy)
+    }
 }

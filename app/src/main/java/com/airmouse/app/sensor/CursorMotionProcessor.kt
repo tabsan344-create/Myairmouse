@@ -116,17 +116,26 @@ class CursorMotionProcessor {
         }
         val (orientedWx, orientedWy) = rotate2D(wx, wy, angleDeg)
 
-        val qRel = if (hasNeutralReference) {
-            (neutralQuaternion.conjugate() * currentQuaternion).normalized()
+        val (ux, uy, uz) = if (hasNeutralReference) {
+            currentQuaternion.conjugate().rotateVector(0f, 0f, 1f)
         } else {
-            Quaternion.IDENTITY
+            Triple(0f, 1f, 0f)
         }
-        val rollOffset = qRel.toRollRadians()
+        val (orientedUx, orientedUy) = rotate2D(ux, uy, angleDeg)
+        val rollOffset = if (hasNeutralReference) {
+            kotlin.math.atan2(-orientedUx, sqrt(orientedUy * orientedUy + uz * uz))
+        } else {
+            0f
+        }
         val compRad = (-rollOffset).coerceIn(-0.61f, 0.61f)
         val cosC = cos(compRad)
         val sinC = sin(compRad)
         val pitchRate = orientedWx * cosC - orientedWy * sinC
-        val yawRate = orientedWx * sinC + orientedWy * cosC
+        val yawRate = if (hasNeutralReference) {
+            wx * ux + wy * uy + wz * uz
+        } else {
+            orientedWx * sinC + orientedWy * cosC + wz * 0.85f
+        }
 
         val speed = sqrt(pitchRate * pitchRate + yawRate * yawRate)
         val deadZone = settings.deadZoneRadPerSec

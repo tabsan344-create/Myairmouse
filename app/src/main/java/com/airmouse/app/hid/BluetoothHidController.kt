@@ -40,7 +40,7 @@ class BluetoothHidController(
         private const val PROXY_BIND_TIMEOUT_MS = 3500L
         private const val KEY_TAP_HOLD_MS = 45L
         private const val MAX_AUTO_RECONNECT_ATTEMPTS = 2
-        private const val MIN_MOUSE_REPORT_INTERVAL_MS = 12L
+        private const val MIN_MOUSE_REPORT_INTERVAL_MS = 8L
         private const val UI_COUNTER_SYNC_INTERVAL_MS = 500L
     }
 
@@ -64,8 +64,10 @@ class BluetoothHidController(
     private var reconnectJob: Job? = null
     private var profileSwitchJob: Job? = null
     private var zoomModifierReleaseJob: Job? = null
+    private var hScrollModifierReleaseJob: Job? = null
     private var userInitiatedDisconnect = false
     private var isZoomCtrlHeld = false
+    private var isHScrollShiftHeld = false
     private var autoReconnectAttempts = 0
 
     private val activeButtons = AtomicInteger(0)
@@ -751,8 +753,8 @@ class BluetoothHidController(
                     synchronized(motionLock) {
                         sendDx = pendingDx.coerceIn(-127, 127)
                         sendDy = pendingDy.coerceIn(-127, 127)
-                        val maxWheelStep = if (kotlin.math.abs(pendingWheel) > 6) 3 else 2
-                        val maxHWheelStep = if (kotlin.math.abs(pendingHWheel) > 6) 3 else 2
+                        val maxWheelStep = if (kotlin.math.abs(pendingWheel) > 8) 6 else 4
+                        val maxHWheelStep = if (kotlin.math.abs(pendingHWheel) > 8) 6 else 4
                         sendWheel = pendingWheel.coerceIn(-maxWheelStep, maxWheelStep)
                         sendHWheel = pendingHWheel.coerceIn(-maxHWheelStep, maxHWheelStep)
                         pendingDx -= sendDx
@@ -842,6 +844,60 @@ class BluetoothHidController(
         }
     }
 
+    fun sendHorizontalScrollSteps(hWheelSteps: Int, viaShiftWheel: Boolean) {
+        if (hWheelSteps == 0) return
+        if (_state.value.connectionState != HidConnectionState.CONNECTED) return
+
+        if (!viaShiftWheel || _state.value.profileMode != HidProfileMode.COMBO) {
+            sendMouseMovement(0, 0, 0, hWheelSteps)
+            return
+        }
+        if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
+
+        hidScope.launch {
+            val host = connectedHost ?: return@launch
+            val hid = hidDevice ?: return@launch
+            if (!isHScrollShiftHeld) {
+                val shiftPress = HidReportDescriptor.buildKeyboardReport(
+                    modifier = HidReportDescriptor.MODIFIER_LEFT_SHIFT,
+                    keyCode = 0x00
+                )
+                val shiftSent = runCatching {
+                    hid.sendReport(host, HidReportDescriptor.REPORT_ID_KEYBOARD, shiftPress)
+                }.getOrDefault(false)
+                if (shiftSent) {
+                    isHScrollShiftHeld = true
+                    incrementReportsCount()
+                }
+            }
+            // Windows Shift + Vertical Wheel: -wheel scrolls right, +wheel scrolls left
+            sendRawMouseReportOnHidThread(activeButtons.get(), 0, 0, -hWheelSteps, 0)
+            hScrollModifierReleaseJob?.cancel()
+            hScrollModifierReleaseJob = hidScope.launch {
+                delay(220L)
+                releaseHScrollShiftModifierOnHidThread()
+            }
+        }
+    }
+
+    private fun releaseHScrollShiftModifierOnHidThread() {
+        if (!isHScrollShiftHeld) return
+        isHScrollShiftHeld = false
+        val host = connectedHost ?: return
+        val hid = hidDevice ?: return
+        if (!BluetoothPermissionHelper.hasAllPermissions(appContext)) return
+        val ok = runCatching {
+            hid.sendReport(
+                host,
+                HidReportDescriptor.REPORT_ID_KEYBOARD,
+                HidReportDescriptor.EMPTY_KEYBOARD_REPORT
+            )
+        }.getOrDefault(false)
+        if (ok) {
+            incrementReportsCount()
+        }
+    }
+
     fun togglePowerPointLaser() {
         sendKeyboardTap(HidReportDescriptor.MODIFIER_LEFT_CTRL, HidReportDescriptor.KEY_L)
     }
@@ -891,7 +947,9 @@ class BluetoothHidController(
 
     fun releaseAllInputs() {
         zoomModifierReleaseJob?.cancel()
+        hScrollModifierReleaseJob?.cancel()
         isZoomCtrlHeld = false
+        isHScrollShiftHeld = false
         synchronized(motionLock) {
             pendingDx = 0
             pendingDy = 0
@@ -982,7 +1040,9 @@ class BluetoothHidController(
         profileSwitchJob?.cancel()
         proxyBindTimeoutJob?.cancel()
         zoomModifierReleaseJob?.cancel()
+        hScrollModifierReleaseJob?.cancel()
         isZoomCtrlHeld = false
+        isHScrollShiftHeld = false
         synchronized(motionLock) {
             pendingDx = 0
             pendingDy = 0

@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -657,7 +656,7 @@ private fun HorizontalScrollTouchPad(
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val pxPerNotch = with(density) { 22.dp.toPx() } / scrollSensitivity.coerceIn(0.25f, 3.0f)
+    val pxPerNotch = with(density) { 9.dp.toPx() } / scrollSensitivity.coerceIn(0.25f, 3.0f)
     var scrollAccum by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
     var lastDirection by remember { mutableIntStateOf(0) }
@@ -672,32 +671,34 @@ private fun HorizontalScrollTouchPad(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .pointerInput(pxPerNotch) {
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        isDragging = true
-                        scrollAccum = 0f
-                    },
-                    onDragEnd = {
-                        isDragging = false
-                        lastDirection = 0
-                        scrollAccum = 0f
-                    },
-                    onDragCancel = {
-                        isDragging = false
-                        lastDirection = 0
-                        scrollAccum = 0f
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        scrollAccum += dragAmount / pxPerNotch
-                        val hSteps = scrollAccum.toInt()
-                        if (hSteps != 0) {
-                            scrollAccum -= hSteps
-                            lastDirection = if (hSteps > 0) 1 else -1
-                            onHorizontalScrollWheel(hSteps.coerceIn(-8, 8))
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    isDragging = true
+                    scrollAccum = 0f
+                    var lastX = down.position.x
+                    do {
+                        val event = awaitPointerEvent()
+                        val active = event.changes.firstOrNull { it.id == down.id && it.pressed }
+                            ?: event.changes.firstOrNull { it.pressed }
+                        if (active != null) {
+                            val curX = active.position.x
+                            val dx = curX - lastX
+                            lastX = curX
+                            scrollAccum += dx / pxPerNotch
+                            val hSteps = scrollAccum.toInt()
+                            if (hSteps != 0) {
+                                scrollAccum -= hSteps
+                                lastDirection = if (hSteps > 0) 1 else -1
+                                onHorizontalScrollWheel(hSteps.coerceIn(-8, 8))
+                            }
+                            active.consume()
                         }
-                    }
-                )
+                    } while (event.changes.any { it.pressed })
+                    isDragging = false
+                    lastDirection = 0
+                    scrollAccum = 0f
+                }
             }
     ) {
         Row(

@@ -24,6 +24,8 @@ class SettingsRepository(private val context: Context) {
         val DEAD_ZONE = floatPreferencesKey("dead_zone_rad_s")
         val MOTION_SMOOTHING = floatPreferencesKey("motion_smoothing")
         val SCROLL_SENSITIVITY = floatPreferencesKey("scroll_sensitivity")
+        val INVERT_HORIZONTAL_SCROLL = booleanPreferencesKey("invert_horizontal_scroll")
+        val HSCROLL_VIA_SHIFT_WHEEL = booleanPreferencesKey("hscroll_via_shift_wheel")
         val WRIST_TILT_SCROLL = booleanPreferencesKey("wrist_tilt_scroll")
         val HOLDING_ORIENTATION = stringPreferencesKey("holding_orientation")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
@@ -47,6 +49,8 @@ class SettingsRepository(private val context: Context) {
             deadZoneRadPerSec = prefs[Keys.DEAD_ZONE] ?: 0.025f,
             motionSmoothing = prefs[Keys.MOTION_SMOOTHING] ?: 0.35f,
             scrollSensitivity = prefs[Keys.SCROLL_SENSITIVITY] ?: 1.0f,
+            invertHorizontalScroll = prefs[Keys.INVERT_HORIZONTAL_SCROLL] ?: false,
+            horizontalScrollViaShiftWheel = prefs[Keys.HSCROLL_VIA_SHIFT_WHEEL] ?: false,
             wristTiltScrollEnabled = prefs[Keys.WRIST_TILT_SCROLL] ?: false,
             holdingOrientation = orientation,
             hapticFeedbackEnabled = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
@@ -81,6 +85,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateScrollSensitivity(value: Float) {
         context.airMouseDataStore.edit { it[Keys.SCROLL_SENSITIVITY] = value.coerceIn(0.25f, 3.0f) }
+    }
+
+    suspend fun updateInvertHorizontalScroll(inverted: Boolean) {
+        context.airMouseDataStore.edit { it[Keys.INVERT_HORIZONTAL_SCROLL] = inverted }
+    }
+
+    suspend fun updateHorizontalScrollViaShiftWheel(enabled: Boolean) {
+        context.airMouseDataStore.edit { it[Keys.HSCROLL_VIA_SHIFT_WHEEL] = enabled }
     }
 
     suspend fun updateWristTiltScroll(enabled: Boolean) {

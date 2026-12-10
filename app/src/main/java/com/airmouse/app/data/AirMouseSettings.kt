@@ -20,6 +20,8 @@ data class AirMouseSettings(
     val deadZoneRadPerSec: Float = 0.025f,
     val motionSmoothing: Float = 0.35f,
     val scrollSensitivity: Float = 1.0f,
+    val invertHorizontalScroll: Boolean = false,
+    val horizontalScrollViaShiftWheel: Boolean = false,
     val wristTiltScrollEnabled: Boolean = false,
     val holdingOrientation: HoldingOrientation = HoldingOrientation.AUTO,
     val hapticFeedbackEnabled: Boolean = true,

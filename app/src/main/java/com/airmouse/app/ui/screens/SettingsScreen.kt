@@ -40,6 +40,8 @@ fun SettingsScreen(
     onDeadZone: (Float) -> Unit,
     onSmoothing: (Float) -> Unit,
     onScrollSensitivity: (Float) -> Unit,
+    onInvertHorizontalScroll: (Boolean) -> Unit,
+    onHorizontalScrollViaShiftWheel: (Boolean) -> Unit,
     onWristTiltScroll: (Boolean) -> Unit,
     onHoldingOrientation: (HoldingOrientation) -> Unit,
     onHapticFeedback: (Boolean) -> Unit,
@@ -250,6 +252,22 @@ fun SettingsScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    ToggleSetting(
+                        title = "Invert Horizontal Scroll",
+                        subtitle = "Flip left/right swipe scroll direction (natural pan)",
+                        checked = s.invertHorizontalScroll,
+                        onCheckedChange = onInvertHorizontalScroll
+                    )
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+
+                    ToggleSetting(
+                        title = "Horizontal Scroll via Shift + Wheel",
+                        subtitle = "Use Left Shift + vertical wheel for Windows apps that ignore AC Pan",
+                        checked = s.horizontalScrollViaShiftWheel,
+                        onCheckedChange = onHorizontalScrollViaShiftWheel
+                    )
+                    HorizontalDivider(color = colors.outline.copy(alpha = 0.5f))
+
                     ToggleSetting(
                         title = "Wrist Tilt Scrolling",
                         subtitle = "Roll wrist sideways past 17° to scroll",

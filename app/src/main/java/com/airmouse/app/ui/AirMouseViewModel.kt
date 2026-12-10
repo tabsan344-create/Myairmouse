@@ -199,7 +199,12 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
 
     fun sendHorizontalScrollWheel(hWheelSteps: Int) {
         if (hWheelSteps != 0) {
-            hidController.sendMouseMovement(0, 0, 0, hWheelSteps)
+            val s = uiState.value.settings
+            val directedSteps = if (s.invertHorizontalScroll) -hWheelSteps else hWheelSteps
+            hidController.sendHorizontalScrollSteps(
+                hWheelSteps = directedSteps,
+                viaShiftWheel = s.horizontalScrollViaShiftWheel
+            )
         }
     }
 
@@ -254,6 +259,14 @@ class AirMouseViewModel(application: Application) : AndroidViewModel(application
 
     fun updateScrollSensitivity(value: Float) {
         viewModelScope.launch { settingsRepository.updateScrollSensitivity(value) }
+    }
+
+    fun updateInvertHorizontalScroll(inverted: Boolean) {
+        viewModelScope.launch { settingsRepository.updateInvertHorizontalScroll(inverted) }
+    }
+
+    fun updateHorizontalScrollViaShiftWheel(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.updateHorizontalScrollViaShiftWheel(enabled) }
     }
 
     fun updateWristTiltScroll(enabled: Boolean) {
